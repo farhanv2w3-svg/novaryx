@@ -1,0 +1,103 @@
+{
+  "_comment": "Default routing seed for NOVARYX. Lower group_priority = tried first. Unknown quotas are null and are never invented. Admins can edit all values at runtime in the API Control Centre; routing also works without any paid model in free-only mode.",
+  "providers": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "display_name": "Google Gemini 3.5 Flash Lite",
+      "model_groups": ["orchestrator", "research", "architect", "critique"],
+      "priority": 10,
+      "group_priority": {"orchestrator": 10, "architect": 10, "research": 20, "critique": 20},
+      "enabled": true,
+      "paid": false,
+      "input_cost_per_million": null,
+      "output_cost_per_million": null,
+      "rpm": null, "rpd": null, "tpm": null, "tpd": null, "concurrency_limit": null,
+      "monthly_credit_limit": null
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "display_name": "Groq GPT-OSS 120B",
+      "model_groups": ["orchestrator", "research", "architect", "critique"],
+      "priority": 20,
+      "group_priority": {"research": 10, "critique": 10, "orchestrator": 20, "architect": 30},
+      "enabled": true,
+      "paid": false,
+      "input_cost_per_million": null,
+      "output_cost_per_million": null,
+      "rpm": null, "rpd": null, "tpm": null, "tpd": null, "concurrency_limit": null,
+      "monthly_credit_limit": null
+    },
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-lightning:free",
+      "display_name": "OpenRouter NVIDIA Nemotron 3.5 Lightning (free)",
+      "model_groups": ["orchestrator", "research", "architect", "critique"],
+      "priority": 30,
+      "group_priority": {"architect": 20, "orchestrator": 30, "research": 30, "critique": 30},
+      "enabled": true,
+      "paid": false,
+      "input_cost_per_million": null,
+      "output_cost_per_million": null,
+      "rpm": null, "rpd": null, "tpm": null, "tpd": null, "concurrency_limit": null,
+      "monthly_credit_limit": null
+    },
+    {
+      "provider": "cloudflare",
+      "model": "@cf/meta/llama-3.1-8b-instruct",
+      "display_name": "Cloudflare Workers AI Llama 3.1 8B",
+      "model_groups": ["orchestrator", "research", "architect", "critique"],
+      "priority": 40,
+      "group_priority": {"orchestrator": 40, "research": 40, "architect": 40, "critique": 40},
+      "enabled": true,
+      "paid": false,
+      "input_cost_per_million": null,
+      "output_cost_per_million": null,
+      "rpm": null, "rpd": null, "tpm": null, "tpd": null, "concurrency_limit": null,
+      "monthly_credit_limit": null
+    },
+    {
+      "provider": "cohere",
+      "model": "command-r-plus",
+      "display_name": "Cohere Command R+ (optional, disabled by default)",
+      "model_groups": ["architect", "research"],
+      "priority": 50,
+      "group_priority": {"architect": 50, "research": 50},
+      "enabled": false,
+      "paid": false,
+      "input_cost_per_million": null,
+      "output_cost_per_million": null,
+      "rpm": null, "rpd": null, "tpm": null, "tpd": null, "concurrency_limit": null,
+      "monthly_credit_limit": null
+    },
+    {
+      "provider": "nvidia_nim",
+      "model": "meta/llama-3.3-70b-instruct",
+      "display_name": "NVIDIA NIM Llama 3.3 70B (optional, disabled by default)",
+      "model_groups": ["architect", "research"],
+      "priority": 60,
+      "group_priority": {"architect": 60, "research": 60},
+      "enabled": false,
+      "paid": false,
+      "input_cost_per_million": null,
+      "output_cost_per_million": null,
+      "rpm": null, "rpd": null, "tpm": null, "tpd": null, "concurrency_limit": null,
+      "monthly_credit_limit": null
+    },
+    {
+      "provider": "mock",
+      "model": "novaryx-mock-v1",
+      "display_name": "Mock provider (offline demo and tests)",
+      "model_groups": ["orchestrator", "research", "architect", "critique"],
+      "priority": 90,
+      "group_priority": {"orchestrator": 90, "research": 90, "architect": 90, "critique": 90},
+      "enabled": true,
+      "paid": false,
+      "input_cost_per_million": 0,
+      "output_cost_per_million": 0,
+      "rpm": 120, "rpd": 2000, "tpm": null, "tpd": null, "concurrency_limit": 4,
+      "monthly_credit_limit": null
+    }
+  ]
+}
