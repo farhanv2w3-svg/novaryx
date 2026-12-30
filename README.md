@@ -116,7 +116,7 @@ Check that your keys work: log in as admin, open a project, and click **Generate
 
 NOVARYX uses a **split persistent-backend + edge-frontend** architecture:
 
-- **Frontend (`frontend/dist`) → Cloudflare Pages** (global CDN, zero cold starts, free tier, SPA routing via `frontend/public/_redirects`, configurable backend URL via `VITE_API_BASE_URL`).
+- **Frontend (`frontend/dist`) → Cloudflare Workers Assets** (`https://novaryx.farhanv2w3.workers.dev`, global CDN, zero cold starts, free tier, SPA routing via `wrangler.jsonc`, configurable backend URL via `VITE_API_BASE_URL`).
 - **Backend (`backend/`) → Persistent Docker Container (Fly.io via `Dockerfile` + `fly.toml`, or Railway/Koyeb)** with a persistent volume at `/app/backend/data` for SQLite WAL + Alembic migrations and `min_machines_running = 1` (no cold starts).
 
 ### Why this over Render-free or Serverless (Vercel / Cloudflare Workers)?
@@ -124,20 +124,21 @@ NOVARYX uses a **split persistent-backend + edge-frontend** architecture:
 - **Vercel / Cloudflare Workers serverless** impose short execution timeouts (10–30s) and terminate FastAPI `BackgroundTasks` (our 30–90s Research → Architect → Critique pipeline) while lacking persistent SQLite `BEGIN IMMEDIATE` locks.
 - **Trade-off:** A single persistent container keeps SQLite WAL atomic without Redis or managed Postgres; horizontal multi-instance scaling later requires migrating `DATABASE_URL` to PostgreSQL.
 
-### Deploy to Cloudflare Pages + Fly.io
+### Deploy to Cloudflare Workers Assets + Fly.io
 
 ```bash
-# 1. Frontend (Cloudflare Pages)
+# 1. Frontend (Cloudflare Workers Assets)
 cd frontend
 VITE_API_BASE_URL=https://novaryx-api.fly.dev npm run build
-npx wrangler pages deploy dist --project-name=novaryx
+cd ..
+npx wrangler deploy
 
 # 2. Backend (Fly.io with persistent volume)
 fly launch --no-deploy
 fly volumes create novaryx_data --size 1 --region sin
 fly secrets set SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" \
   GEMINI_API_KEY="..." GROQ_API_KEY="..." OPENROUTER_API_KEY="..." TAVILY_API_KEY="..." \
-  CORS_ORIGINS="https://novaryx.pages.dev,http://localhost:5173"
+  CORS_ORIGINS="https://novaryx.farhanv2w3.workers.dev,http://localhost:5173"
 fly deploy
 ```
 
