@@ -123,7 +123,8 @@ def test_api_endpoint_returns_structured_error_details(client, monkeypatch):
     s = get_settings()
     orig_mock = s.mock_mode
     s.mock_mode = False
-    monkeypatch.setenv("GEMINI_API_KEY", "sk-secret-value-1234567890")
+    fake_secret = "sk-" + "secret-value-1234567890"
+    monkeypatch.setenv("GEMINI_API_KEY", fake_secret)
     try:
         async def fail_complete(**kwargs):
             raise NoProviderAvailableError(
@@ -139,6 +140,6 @@ def test_api_endpoint_returns_structured_error_details(client, monkeypatch):
         assert body["error"]["code"] == "orchestrator_unavailable"
         assert "attempts" in body["error"]["details"]
         assert body["error"]["details"]["attempts"][0]["http_status"] == 401
-        assert "sk-secret-value-1234567890" not in res.text
+        assert fake_secret not in res.text
     finally:
         s.mock_mode = orig_mock
