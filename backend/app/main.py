@@ -19,13 +19,6 @@ from .routers import auth, control, projects, settings as settings_router, works
 from .security import redact_text
 from .seed import seed_providers
 
-try:
-    import truststore
-
-    truststore.inject_into_ssl()
-except Exception:
-    pass
-
 logger = logging.getLogger("novaryx")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -76,7 +69,8 @@ app = FastAPI(
 app.add_middleware(UserRateLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
-allowed_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
+DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,https://novaryx.farhanv2w3.workers.dev"
+allowed_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -89,7 +83,7 @@ app.add_middleware(
 # ------------------------------------------------------------------ error handlers
 @app.exception_handler(AppError)
 async def app_error_handler(_request: Request, exc: AppError):
-    return _error(exc.status_code, exc.code, exc.message, details=getattr(exc, "details", None))
+    return _error(exc.status_code, exc.code, exc.message)
 
 
 @app.exception_handler(RequestValidationError)

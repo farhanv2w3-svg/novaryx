@@ -1,15 +1,17 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
+import SlowStartNotice from './SlowStartNotice';
 
 const NAV = [
   { to: '/', label: 'Dashboard', end: true, icon: '▦' },
   { to: '/new', label: 'New Project', end: false, icon: '＋' },
+  { to: '/history', label: 'History', end: false, icon: '◷' },
   { to: '/api-control', label: 'API Control Centre', end: false, icon: '⚙', adminOnly: true },
   { to: '/settings', label: 'Settings', end: false, icon: '☰' },
 ];
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user, signedIn, logout } = useAuth();
   const navigate = useNavigate();
 
   return (
@@ -33,23 +35,42 @@ export default function Layout() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <div className="who">
-            <div className="who-name">{user?.name || 'Account'}</div>
-            <div className="who-mail">{user?.email}</div>
-            <div className="who-role">{user?.role === 'admin' ? 'Administrator' : 'Member'}</div>
-          </div>
-          <button
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              logout();
-              navigate('/login');
-            }}
-          >
-            Sign out
-          </button>
+          {signedIn ? (
+            <>
+              <div className="who">
+                <div className="who-name">{user?.name || 'Account'}</div>
+                <div className="who-mail">{user?.email}</div>
+                <div className="who-role">{user?.role === 'admin' ? 'Administrator' : 'Member'}</div>
+              </div>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  logout();
+                  navigate('/');
+                }}
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <div className="who">
+              <div className="who-name">Guest</div>
+              <div className="who-mail">No account needed</div>
+              <div className="who-role">Sign in only if you want to keep your blueprints</div>
+              <div className="who-actions">
+                <Link to="/login" className="btn btn-primary btn-sm">
+                  Sign in
+                </Link>
+                <Link to="/login?mode=register" className="btn btn-ghost btn-sm">
+                  Create account
+                </Link>
+              </div>
+            </div>
+          )}
         </div>
       </aside>
       <main className="main">
+        <SlowStartNotice />
         <Outlet />
       </main>
     </div>

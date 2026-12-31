@@ -1,6 +1,7 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, fmtDate } from '../lib/api';
+import { latestStepLabel, STEP_LABELS } from '../lib/progress';
 import { useProject } from './ProjectLayout';
 import { Badge, Card, ErrorBanner, Notice, Spinner } from '../components/ui';
 
@@ -70,8 +71,30 @@ export default function ConversationPage() {
   const { project, refresh } = useProject();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
-  const [errorDetails, setErrorDetails] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [progressEvents, setProgressEvents] = useState<any[]>([]);
+
+  // While the pipeline runs, read the real execution events from the backend and show
+  // the step that is really happening now.
+  useEffect(() => {
+    if (project.stage !== 'generating') return undefined;
+    let cancelled = false;
+    const load = () =>
+      api(`/projects/${project.id}/history`)
+        .then((res) => {
+          if (!cancelled) setProgressEvents(res.events || []);
+        })
+        .catch(() => {
+          /* the project poll still runs; keep the last real step */
+        });
+    load();
+    const timer = window.setInterval(load, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [project.id, project.stage]);
 
   const messages: any[] = project.messages || [];
   const lastQuestionId = useMemo(() => {
@@ -93,18 +116,12 @@ export default function ConversationPage() {
       return;
     }
     setBusy(true);
-    setErrorDetails(null);
     try {
       await api(`/projects/${project.id}/answers`, { body: { answers: payload } });
       setAnswers({});
       await refresh();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-        setErrorDetails(err.details || null);
-      } else {
-        setError('Could not submit answers');
-      }
+      setError(err instanceof ApiError ? err.message : 'Could not submit answers');
     } finally {
       setBusy(false);
     }
@@ -112,23 +129,23 @@ export default function ConversationPage() {
 
   async function generate() {
     setError(null);
-    setErrorDetails(null);
+    setStarting(true);
     try {
       await api(`/projects/${project.id}/generate`, { method: 'POST' });
+      setProgressEvents([]);
       await refresh();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-        setErrorDetails(err.details || null);
-      } else {
-        setError('Could not start generation');
-      }
+      setError(err instanceof ApiError ? err.message : 'Could not start generation');
+    } finally {
+      setStarting(false);
     }
   }
 
+  const currentStep = latestStepLabel(progressEvents, project.stage);
+
   return (
     <div className="conversation">
-      <ErrorBanner message={error} details={errorDetails} />
+      <ErrorBanner message={error} />
       <div className="chat">
         {messages.map((m) => {
           if (m.role === 'user') {
@@ -170,7 +187,7 @@ export default function ConversationPage() {
                       </label>
                     ))}
                     <button className="btn btn-primary" type="submit" disabled={busy}>
-                      {busy ? 'Thinking…' : 'Send answers'}
+                      {busy ? STEP_LABELS.answers : 'Send answers'}
                     </button>
                   </form>
                 )}
@@ -194,17 +211,26 @@ export default function ConversationPage() {
             The brief is complete. The pipeline runs <strong>Research Agent → Blueprint Architect → Critique &amp; Validation Agent</strong>, with up to {project.system?.max_revisions ?? 3}{' '}
             revisions on FAIL. The AI never marks tasks completed on its own.
           </p>
-          <button className="btn btn-primary" onClick={generate}>
-            Generate blueprint
-          </button>
+          <div className="work-status-row">
+            <button className="btn btn-primary" onClick={generate} disabled={starting}>
+              Generate blueprint
+            </button>
+            {starting && (
+              <div className="work-status" role="status" aria-live="polite">
+                <span className="spinner" aria-hidden /> {STEP_LABELS.preparing}
+              </div>
+            )}
+          </div>
         </Card>
       )}
       {project.stage === 'generating' && (
         <Card title="Blueprint generation in progress">
           <div className="generating-row">
-            <Spinner label="Agents are working… Research → Architect → Critique" />
+            <div className="work-status work-status-lg" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden /> {currentStep}
+            </div>
           </div>
-          <p className="muted small">This page updates automatically. Follow each step live in the Execution History tab.</p>
+          <p className="muted small">This is the real step from the agents right now. The page updates automatically. Follow each step live in the Execution History tab.</p>
           <Link to="history" className="btn btn-sm">
             Open execution history
           </Link>

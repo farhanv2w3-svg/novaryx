@@ -3,17 +3,8 @@ from __future__ import annotations
 
 import os
 import re
-import socket
-import ssl
 from dataclasses import dataclass, field
 from typing import Any
-
-try:
-    import truststore
-
-    truststore.inject_into_ssl()
-except Exception:
-    pass
 
 from ..security import redact_text
 from .errors import (
@@ -21,14 +12,9 @@ from .errors import (
     LLMError,
     MissingKeyError,
     ModelUnavailableError,
-    NetworkError,
-    ProviderUnavailableError,
     RateLimitError,
-    RequestTimeoutError,
-    SSLCertError,
     TokenLimitError,
     TransientError,
-    UnknownProviderError,
 )
 
 # Environment variables required by each provider (values are never stored in the DB).
@@ -98,85 +84,112 @@ def _extract_retry_after(exc: Exception) -> float | None:
     return None
 
 
-def _extract_status_code(exc: Exception) -> int | None:
-    for obj in (exc, getattr(exc, "__cause__", None), getattr(exc, "__context__", None)):
-        if obj is None:
-            continue
-        status = getattr(obj, "status_code", None) or getattr(obj, "http_status", None) or getattr(obj, "code", None)
-        if isinstance(status, int) and 100 <= status <= 599:
-            return status
-        response = getattr(obj, "response", None)
-        if response is not None:
-            r_status = getattr(response, "status_code", None)
-            if isinstance(r_status, int) and 100 <= r_status <= 599:
-                return r_status
+def _status_from_exception(exc: Exception) -> int | None:
+    for attr in ("status_code", "http_status", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    response = getattr(exc, "response", None)
+    if response is not None:
+        value = getattr(response, "status_code", None)
+        if isinstance(value, int):
+            return value
     return None
 
 
-def _has_ssl_cause(exc: Exception) -> bool:
-    cur: BaseException | None = exc
-    seen: set[int] = set()
-    while cur is not None and id(cur) not in seen:
-        seen.add(id(cur))
-        if isinstance(cur, ssl.SSLError):
-            return True
-        cname = type(cur).__name__.lower()
-        ctext = str(cur).lower()
-        if "sslcertverificationerror" in cname or "certificate verify failed" in ctext or "self-signed certificate" in ctext or "ssl: certificate" in ctext:
-            return True
-        cur = cur.__cause__ or cur.__context__
-    return False
+def _short_provider_message(exc: Exception, limit: int = 180) -> str:
+    text = re.sub(r"\s+", " ", str(exc) or type(exc).__name__).strip()
+    return redact_text(text, limit).strip()
 
 
 def classify_exception(exc: Exception) -> Exception:
+    """Map a provider exception to a precise LLM error. Keeps HTTP status and short redacted text."""
     if isinstance(exc, LLMError):
         return exc
     name = type(exc).__name__.lower()
-    text = str(exc)
-    low = text.lower()
-    status = _extract_status_code(exc)
-    message = redact_text(f"{type(exc).__name__}: {text}", 600)
+    low = str(exc).lower()
+    status = _status_from_exception(exc)
+    msg = _short_provider_message(exc)
 
-    # 1. SSL / TLS certificate verification errors (must be checked before 500/OSError)
-    if _has_ssl_cause(exc):
-        return SSLCertError(message, http_status=status)
+    rate_hints = (
+        "rate limit", "ratelimit", "rate_limit", "too many requests", "quota exceeded",
+        "exceeded your current quota", "resource_exhausted", "resource exhausted",
+        "insufficient_quota", "tokens per minute", "requests per minute", "requests per day",
+    )
+    if status == 429 or "ratelimit" in name or "rate_limit" in name or any(h in low for h in rate_hints):
+        code = status or 429
+        return RateLimitError(
+            msg, retry_after=_extract_retry_after(exc), reason=f"{code} quota used", http_status=code, provider_message=msg
+        )
 
-    # 2. Rate limit (HTTP 429)
-    if status == 429 or "ratelimit" in name or "rate limit" in low or "too many requests" in low or ("quota exceeded" in low and "rate" in low):
-        return RateLimitError(message, retry_after=_extract_retry_after(exc), http_status=status or 429)
+    auth_hints = (
+        "invalid api key", "api key not valid", "api_key_invalid", "incorrect api key",
+        "invalid authentication", "invalid x-api-key", "unauthorized", "authentication failed",
+        "invalid credentials", "permission denied",
+    )
+    if status == 401 or "authenticationerror" in name or "invalidkey" in name or any(h in low for h in auth_hints):
+        code = status or 401
+        return InvalidKeyError(msg, reason=f"{code} invalid key", http_status=code, provider_message=msg)
 
-    # 3. Authentication / authorization (HTTP 401 / 403)
-    if status in (401, 403) or "authenticationerror" in name or "permissiondenied" in name or "invalid api key" in low or "incorrect api key" in low or "unauthorized" in low or "forbidden" in low:
-        return InvalidKeyError(message, http_status=status)
+    token_hints = (
+        "context length", "context window", "maximum context", "too many tokens", "token limit",
+        "contextwindowexceeded", "contextlength", "reduce the length", "prompt is too long",
+        "input too long", "request too large", "input token limit",
+    )
+    if any(h in name for h in ("contextlength", "contextwindowexceeded")) or any(h in low for h in token_hints):
+        code = status or 400
+        return TokenLimitError(msg, reason=f"{code} request too large", http_status=code, provider_message=msg)
 
-    # 4. Token / context length errors
-    if "contextlength" in name or "context window" in low or "maximum context length" in low or "too many tokens" in low or "token limit" in low:
-        return TokenLimitError(message, http_status=status)
+    model_hints = (
+        "model not found", "model_not_found", "no such model", "unknown model", "invalid model",
+        "model is not available", "model unavailable", "does not exist", "not supported",
+        "unsupported model", "deprecated", "decommissioned", "not a valid model",
+    )
+    if status == 404 or "notfounderror" in name or "modelnotfound" in name or "model_not_found" in low:
+        code = status or 404
+        return ModelUnavailableError(msg, reason=f"{code} model not found", http_status=code, provider_message=msg)
+    if any(h in low for h in model_hints):
+        code = status or 400
+        return ModelUnavailableError(msg, reason=f"{code} model not available", http_status=code, provider_message=msg)
 
-    # 5. Bad request / invalid or unknown model (HTTP 400, 404, 422)
-    if status in (400, 404, 422) or "notfounderror" in name or "model_not_found" in low or "does not exist" in low or "unsupported" in low or "invalid model" in low:
-        if "context" in low or ("token" in low and ("limit" in low or "length" in low)):
-            return TokenLimitError(message, http_status=status)
-        return ModelUnavailableError(message, http_status=status)
+    if "timeout" in name or "timedout" in name or "timed out" in low or "timeout" in low or status in (408, 504):
+        code = status or 408
+        return TransientError(msg, reason=f"{code} timeout", http_status=status, provider_message=msg)
 
-    # 6. Timeouts (HTTP 408 or timeout exceptions)
-    if status == 408 or isinstance(exc, TimeoutError) or "timeout" in name or "timed out" in low or "timeout" in low:
-        return RequestTimeoutError(message, http_status=status or 408)
+    ssl_hint = "ssl" in name or "certificate" in name or "certificate" in low or "ssl" in low
+    net_hints = (
+        "connection error", "connectionerror", "failed to connect", "connection refused",
+        "connection reset", "name or service not known", "getaddrinfo", "nodename nor servname",
+        "temporary failure in name resolution", "network is unreachable", "network error",
+        "max retries exceeded", "proxyerror", "proxy error", "econnrefused", "econnreset",
+        "apiconnection", "connecterror", "dns", "proxy",
+    )
+    if any(h in name for h in ("connection", "connecterror", "networkerror", "dnserror", "sslerror", "proxyerror")) or any(h in low for h in net_hints) or ssl_hint:
+        reason = "ssl/certificate error" if ssl_hint else "network unreachable"
+        return TransientError(msg, reason=reason, http_status=status, provider_message=msg)
 
-    # 7. DNS & network connectivity errors
-    if isinstance(exc, (ConnectionError, socket.gaierror, OSError)) or any(
-        k in name for k in ("connection", "apiconnection", "network", "dns")
-    ) or any(
-        k in low for k in ("getaddrinfo", "name or service not known", "nodename nor servname", "cannot connect to host", "connection refused", "connection reset", "network is unreachable", "dns")
-    ):
-        return NetworkError(message, http_status=status)
-
-    # 8. Upstream server errors (HTTP 5xx)
-    if (status is not None and 500 <= status < 600) or "serviceunavailable" in name or "internalservererror" in name or "badgateway" in name or "gatewaytimeout" in name:
-        return ProviderUnavailableError(message, http_status=status)
-
-    # 9. Unknown provider exception — never misclassify as transient
-    return UnknownProviderError(message, http_status=status)
+    if status is not None and 500 <= status < 600:
+        return TransientError(msg, reason=f"{status} server error", http_status=status, provider_message=msg)
+    if "serviceunavailable" in name:
+        return TransientError(msg, reason="503 server error", http_status=503, provider_message=msg)
+    if "internalservererror" in name:
+        return TransientError(msg, reason="500 server error", http_status=500, provider_message=msg)
+    if status == 403:
+        return TransientError(msg, reason="403 forbidden", http_status=403, provider_message=msg)
+    if status in (400, 422):
+        err = TransientError(msg, reason=f"{status} bad request", http_status=status, provider_message=msg)
+        err.retryable = False  # deterministic request error: do not retry, go to the next provider
+        return err
+    if "apierror" in name:
+        return TransientError(msg, reason="provider API error", http_status=status, provider_message=msg)
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return TransientError(msg, reason="network unreachable", provider_message=msg)
+    return TransientError(
+        msg,
+        reason=(f"{status} unexpected {type(exc).__name__}" if status else f"unexpected {type(exc).__name__}"),
+        http_status=status,
+        provider_message=msg,
+    )
 
 
 async def litellm_complete(
@@ -201,7 +214,7 @@ async def litellm_complete(
     try:
         import litellm  # lazy import keeps mock mode and tests fast
     except Exception as exc:  # pragma: no cover
-        raise TransientError(f"LiteLLM is not available: {exc}") from exc
+        raise TransientError(f"LiteLLM is not available: {exc}", reason="litellm not installed or failed to load") from exc
     # Newer free models (for example gemini-3.5-flash-lite) reject some sampling
     # parameters such as temperature. Let LiteLLM drop unsupported parameters
     # instead of failing the call.
@@ -242,8 +255,9 @@ async def litellm_complete(
         choice = response.choices[0]
         content = choice.message.content or ""
         finish_reason = getattr(choice, "finish_reason", None)
-        if finish_reason == "length" and not content.strip():
-            raise TokenLimitError("Provider returned empty content because max_tokens was exhausted (finish_reason=length)")
+        if finish_reason == "length":
+            # Output was cut off — treat as transient/malformed so the router can repair or fall back.
+            pass
         usage = getattr(response, "usage", None)
         input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0) if usage is not None else 0
         output_tokens = int(getattr(usage, "completion_tokens", 0) or 0) if usage is not None else 0
@@ -254,7 +268,7 @@ async def litellm_complete(
             output_tokens=output_tokens,
             raw_model=raw_model,
         )
-    except LLMError:
-        raise
     except Exception as exc:
-        raise TransientError(f"Unexpected response shape from provider: {redact_text(str(exc), 300)}") from exc
+        raise TransientError(
+            f"Unexpected response shape from provider: {redact_text(str(exc), 300)}", reason="unexpected response shape"
+        ) from exc

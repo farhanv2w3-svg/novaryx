@@ -25,10 +25,8 @@ from .errors import (
     ModelUnavailableError,
     NoProviderAvailableError,
     RateLimitError,
-    SSLCertError,
     TokenLimitError,
     TransientError,
-    UnknownProviderError,
 )
 from .mock import mock_completion
 from .providers import litellm_complete, missing_env
@@ -85,6 +83,15 @@ _REPAIR_INSTRUCTION = (
 )
 
 
+def _describe(provider: str, model: str, exc: Exception) -> str:
+    """Short readable reason for logs and API errors: status + meaning + short provider text."""
+    if isinstance(exc, LLMError):
+        detail = exc.summary()
+    else:
+        detail = f"unexpected {type(exc).__name__}"
+    return f"{provider}/{model}: {detail}"
+
+
 class LLMRouter:
     def __init__(
         self,
@@ -102,6 +109,20 @@ class LLMRouter:
         self.max_transient_retries = max_transient_retries
         self.max_json_repairs = max_json_repairs
         self.transient_backoff = transient_backoff
+        # Monotonic time of the last successful provider call. None means the process
+        # has not made a successful AI call yet (fresh start or after a long idle gap).
+        self._last_success_at: Optional[float] = None
+
+    def _call_timeout(self, settings) -> float:
+        """Timeout for one provider attempt. The first call after start or a long idle gap
+        uses the cold-start timeout (at least 120 s) so a slow wake-up never fails a run."""
+        base = float(settings.llm_timeout_seconds)
+        cold = float(getattr(settings, "llm_cold_start_timeout_seconds", base))
+        idle = float(getattr(settings, "llm_cold_start_idle_seconds", 600))
+        last = self._last_success_at
+        if last is None or (time.monotonic() - last) >= idle:
+            return max(base, cold, 120.0)
+        return max(base, 1.0)
 
     async def complete(
         self,
@@ -153,7 +174,7 @@ class LLMRouter:
                 miss = missing_env(cand["provider"])
                 if miss:
                     excluded.add(cand["id"])
-                    chain_notes.append(f"{cand['provider']}/{cand['model']}: missing_key")
+                    chain_notes.append(f"{cand['provider']}/{cand['model']}: missing_key ({', '.join(miss)} not set)")
                     continue
             candidates.append(cand)
 
@@ -171,7 +192,6 @@ class LLMRouter:
         max_outer = len(candidates) + 2  # every config is visited at most once
         attempts_log: list[dict] = []
         last_errors: list[str] = []
-        failed_attempts: list[dict] = []
 
         for _ in range(max_outer):
             try:
@@ -228,7 +248,7 @@ class LLMRouter:
                             temperature=temperature,
                             max_tokens=max_tokens,
                             json_mode=(task == "json"),
-                            timeout=float(settings.llm_timeout_seconds),
+                            timeout=self._call_timeout(settings),
                         )
                         content = resp.content
                         in_tok = resp.input_tokens or (sum(len(str(m.get("content", ""))) for m in current_messages) // 4 + 16)
@@ -265,7 +285,7 @@ class LLMRouter:
                                 latency_ms=latency_ms,
                                 error_type="malformed_output",
                             )
-                            last_errors.append(f"{provider}/{model}: malformed_output")
+                            last_errors.append(f"{provider}/{model}: malformed_output [{agent} agent]")
                             emit("provider_error", f"Malformed output from {provider}/{model}", {"group": group, "agent": agent, "error_type": "malformed_output"})
                             excluded.add(cid)
                             decided = True
@@ -279,6 +299,7 @@ class LLMRouter:
                         latency_ms=latency_ms,
                     )
                     self.limiter.mark_success(cid)
+                    self._last_success_at = time.monotonic()
                     attempts_log.append({"provider": provider, "model": model, "status": "success", "repairs": repairs, "transient_retries": transient_count})
                     emit(
                         "llm_call",
@@ -309,81 +330,63 @@ class LLMRouter:
                     )
 
                 except RateLimitError as exc:
-                    delay = self.limiter.mark_rate_limited(reservation.usage_id, cid, retry_after=exc.retry_after, http_status=exc.http_status or 429)
-                    detail = redact_text(str(exc), 200)
-                    last_errors.append(f"{provider}/{model} [rate_limited HTTP {exc.http_status or 429}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "rate_limited", "http_status": exc.http_status or 429, "detail": detail})
+                    delay = self.limiter.mark_rate_limited(reservation.usage_id, cid, retry_after=exc.retry_after)
+                    detail = _describe(provider, model, exc)
+                    last_errors.append(f"{detail}; cooldown {delay:.0f}s")
                     emit(
                         "rate_limit",
-                        f"{provider}/{model} returned HTTP {exc.http_status or 429}; cooling down {delay:.1f}s and falling back",
-                        {"group": group, "agent": agent, "provider": provider, "model": model, "http_status": exc.http_status or 429, "cooldown_seconds": round(delay, 2)},
+                        f"{detail}; cooling down {delay:.1f}s and falling back",
+                        {"group": group, "agent": agent, "provider": provider, "model": model, "cooldown_seconds": round(delay, 2)},
                     )
                     excluded.add(cid)
                     decided = True
                     break
                 except InvalidKeyError as exc:
-                    detail = redact_text(str(exc), 200)
-                    self.limiter.mark_invalid_key(reservation.usage_id, cid, detail, http_status=exc.http_status or 401)
-                    last_errors.append(f"{provider}/{model} [invalid_key HTTP {exc.http_status or 401}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "invalid_key", "http_status": exc.http_status or 401, "detail": detail})
+                    detail = _describe(provider, model, exc)
+                    self.limiter.mark_invalid_key(reservation.usage_id, cid, detail)
+                    last_errors.append(detail)
                     emit(
                         "invalid_key",
-                        f"{provider}/{model} rejected credentials (HTTP {exc.http_status or 401}); provider disabled for fallback",
-                        {"group": group, "agent": agent, "provider": provider, "model": model, "http_status": exc.http_status or 401},
+                        f"{detail}; provider disabled for fallback",
+                        {"group": group, "agent": agent, "provider": provider, "model": model},
                     )
                     excluded.add(cid)
                     decided = True
                     break
                 except MissingKeyError as exc:
-                    detail = redact_text(str(exc), 200)
+                    detail = _describe(provider, model, exc)
                     self.limiter.reconcile(reservation.usage_id, "rejected", error_type="missing_key")
                     self.limiter.mark_transient_failure(cid, detail, cooldown_seconds=3600)
-                    last_errors.append(f"{provider}/{model} [missing_key]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "missing_key", "http_status": None, "detail": detail})
-                    emit("provider_skipped", f"{provider}/{model} skipped: missing API key", {"group": group, "provider": provider})
-                    excluded.add(cid)
-                    decided = True
-                    break
-                except SSLCertError as exc:
-                    detail = redact_text(str(exc), 200)
-                    self.limiter.reconcile(reservation.usage_id, "failed", error_type="ssl_error", http_status=exc.http_status)
-                    self.limiter.mark_transient_failure(cid, detail, cooldown_seconds=300)
-                    last_errors.append(f"{provider}/{model} [ssl_error]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "ssl_error", "http_status": exc.http_status, "detail": detail})
-                    emit("provider_error", f"SSL certificate verification failed for {provider}/{model}: {detail}", {"group": group, "provider": provider, "model": model, "error_type": "ssl_error"})
+                    last_errors.append(detail)
+                    emit("provider_skipped", f"{detail}; skipped", {"group": group, "provider": provider})
                     excluded.add(cid)
                     decided = True
                     break
                 except ModelUnavailableError as exc:
-                    detail = redact_text(str(exc), 200)
-                    status_code = exc.http_status or 404
-                    self.limiter.reconcile(reservation.usage_id, "failed", error_type="model_unavailable", http_status=status_code)
+                    detail = _describe(provider, model, exc)
+                    self.limiter.reconcile(reservation.usage_id, "failed", error_type="model_unavailable", http_status=exc.http_status or 404)
                     self.limiter.mark_transient_failure(cid, detail, cooldown_seconds=300)
-                    last_errors.append(f"{provider}/{model} [model_unavailable HTTP {status_code}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "model_unavailable", "http_status": status_code, "detail": detail})
-                    emit("provider_error", f"Model {provider}/{model} unavailable (HTTP {status_code}); trying next provider", {"group": group, "provider": provider, "model": model, "error_type": "model_unavailable", "http_status": status_code})
+                    last_errors.append(detail)
+                    emit("provider_error", f"{detail}; trying next provider", {"group": group, "provider": provider, "model": model, "error_type": "model_unavailable"})
                     excluded.add(cid)
                     decided = True
                     break
                 except TokenLimitError as exc:
-                    detail = redact_text(str(exc), 200)
-                    status_code = exc.http_status or 400
-                    self.limiter.reconcile(reservation.usage_id, "failed", error_type="token_limit", http_status=status_code)
-                    last_errors.append(f"{provider}/{model} [token_limit HTTP {status_code}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "token_limit", "http_status": status_code, "detail": detail})
-                    emit("provider_error", f"Token limit error on {provider}/{model} (HTTP {status_code}); trying next provider", {"group": group, "provider": provider, "model": model, "error_type": "token_limit", "http_status": status_code})
+                    detail = _describe(provider, model, exc)
+                    self.limiter.reconcile(reservation.usage_id, "failed", error_type="token_limit", http_status=exc.http_status or 400)
+                    last_errors.append(detail)
+                    emit("provider_error", f"{detail}; trying next provider", {"group": group, "provider": provider, "model": model, "error_type": "token_limit"})
                     excluded.add(cid)
                     decided = True
                     break
                 except TransientError as exc:
-                    err_type = exc.error_type
-                    if transient_count < self.max_transient_retries:
+                    if getattr(exc, "retryable", True) and transient_count < self.max_transient_retries:
                         transient_count += 1
                         backoff = self.transient_backoff * (2 ** (transient_count - 1))
                         emit(
                             "llm_retry",
-                            f"{err_type} on {provider}/{model}; retry {transient_count}/{self.max_transient_retries}",
-                            {"group": group, "provider": provider, "model": model, "error_type": err_type, "attempt": transient_count, "backoff_seconds": backoff},
+                            f"{_describe(provider, model, exc)}; retry {transient_count}/{self.max_transient_retries}",
+                            {"group": group, "provider": provider, "model": model, "attempt": transient_count, "backoff_seconds": backoff},
                         )
                         try:
                             await self._sleep(backoff)
@@ -391,50 +394,33 @@ class LLMRouter:
                             pass
                         continue
                     latency_ms = int((time.monotonic() - started) * 1000)
-                    detail = redact_text(str(exc), 200)
+                    detail = _describe(provider, model, exc)
                     self.limiter.reconcile(
                         reservation.usage_id,
                         "failed",
                         actual_input_tokens=total_in,
                         actual_output_tokens=total_out,
                         latency_ms=latency_ms,
-                        error_type=err_type,
+                        error_type="transient",
                         http_status=exc.http_status,
                     )
                     self.limiter.mark_transient_failure(cid, detail, cooldown_seconds=5.0)
-                    status_tag = f" HTTP {exc.http_status}" if exc.http_status else ""
-                    last_errors.append(f"{provider}/{model} [{err_type}{status_tag}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": err_type, "http_status": exc.http_status, "detail": detail})
-                    emit("provider_error", f"{err_type} failures exhausted on {provider}/{model}; falling back", {"group": group, "provider": provider, "model": model, "error_type": err_type, "http_status": exc.http_status})
-                    excluded.add(cid)
-                    decided = True
-                    break
-                except UnknownProviderError as exc:
-                    detail = redact_text(str(exc), 200)
-                    self.limiter.reconcile(reservation.usage_id, "failed", error_type="unknown_error", http_status=exc.http_status)
-                    self.limiter.mark_transient_failure(cid, detail, cooldown_seconds=5.0)
-                    status_tag = f" HTTP {exc.http_status}" if exc.http_status else ""
-                    last_errors.append(f"{provider}/{model} [unknown_error{status_tag}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "unknown_error", "http_status": exc.http_status, "detail": detail})
-                    emit("provider_error", f"Unknown error from {provider}/{model}: {detail}", {"group": group, "provider": provider, "model": model, "error_type": "unknown_error", "http_status": exc.http_status})
+                    last_errors.append(detail)
+                    emit("provider_error", f"{detail}; falling back", {"group": group, "provider": provider, "model": model, "error_type": "transient"})
                     excluded.add(cid)
                     decided = True
                     break
                 except LLMError as exc:
-                    detail = redact_text(str(exc), 200)
+                    detail = _describe(provider, model, exc)
                     self.limiter.reconcile(reservation.usage_id, "failed", error_type=exc.error_type, http_status=exc.http_status)
-                    status_tag = f" HTTP {exc.http_status}" if exc.http_status else ""
-                    last_errors.append(f"{provider}/{model} [{exc.error_type}{status_tag}]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": exc.error_type, "http_status": exc.http_status, "detail": detail})
+                    last_errors.append(detail)
                     excluded.add(cid)
                     decided = True
                     break
                 except Exception as exc:  # defensive: never leave a reservation dangling
-                    detail = redact_text(f"{type(exc).__name__}: {exc}", 200)
                     self.limiter.reconcile(reservation.usage_id, "failed", error_type="internal_error")
-                    last_errors.append(f"{provider}/{model} [internal_error]: {detail}")
-                    failed_attempts.append({"provider": provider, "model": model, "error_type": "internal_error", "http_status": None, "detail": detail})
-                    emit("provider_error", f"Unexpected provider error: {detail}", {"group": group, "provider": provider})
+                    last_errors.append(f"{provider}/{model}: internal_error ({type(exc).__name__})")
+                    emit("provider_error", f"Unexpected provider error: {redact_text(str(exc), 200)}", {"group": group, "provider": provider})
                     excluded.add(cid)
                     decided = True
                     break
@@ -447,7 +433,6 @@ class LLMRouter:
         raise NoProviderAvailableError(
             f"All providers for group '{group}' failed, are cooling down or unavailable: {'; '.join(last_errors + chain_notes) or 'none'}",
             reasons=last_errors + chain_notes,
-            attempts=failed_attempts,
         )
 
 

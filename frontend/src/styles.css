@@ -1883,3 +1883,98 @@ textarea.code-view {
     padding: 1rem;
   }
 }
+
+/* ------------------------------------------------------------ server wake */
+.wake-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.55);
+  padding: 1rem;
+}
+.wake-card {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
+  max-width: 420px;
+  padding: 1.5rem 1.4rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+}
+.wake-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.wake-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.wake-card .spinner {
+  width: 28px;
+  height: 28px;
+}
+
+/* Guest session and blueprint history */
+.who-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.who-actions .btn {
+  justify-content: center;
+  text-align: center;
+}
+.history-blueprint-name {
+  font-weight: 600;
+  color: var(--accent, #2d6cdf);
+  text-decoration: underline;
+}
+.history-blueprint-name:hover,
+.history-blueprint-name:focus {
+  text-decoration: none;
+}
+
+/* Live work status and slow-start note */
+.slow-start-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #fff7e0;
+  border: 1px solid #f0d48a;
+  color: #6b4e00;
+  font-weight: 600;
+}
+.work-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--text, #1c2536);
+  font-weight: 600;
+}
+.work-status-lg {
+  margin-top: 0;
+  font-size: 1.05rem;
+}
+.work-status-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.work-status-row .work-status {
+  margin-top: 0;
+}

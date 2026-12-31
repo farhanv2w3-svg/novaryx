@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!frontend/.env.production
 *.pem
 *.key
 *.p12
@@ -41,5 +42,3 @@ frontend/.vite/
 Thumbs.db
 .idea/
 .vscode/
-.wrangler/
-backend-backup/

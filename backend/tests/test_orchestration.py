@@ -233,7 +233,7 @@ def test_per_user_rate_limit_returns_429(client):
 
 
 def test_history_and_logs_never_contain_secret_values(client, monkeypatch):
-    secret = "gsk_" + "SUPERSECRETKEY1234567890abcdef"
+    secret = "gsk_SUPERSECRETKEY1234567890abcdef"
     monkeypatch.setenv("GROQ_API_KEY", secret)
     headers = register(client)
     project = make_ready_project(client, headers)

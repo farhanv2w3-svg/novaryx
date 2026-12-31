@@ -359,15 +359,15 @@ class RateLimitManager:
         finally:
             conn.close()
 
-    def mark_invalid_key(self, usage_id: Optional[int], config_id: int, error: str = "invalid API key", now: Optional[datetime] = None, http_status: int = 401) -> None:
+    def mark_invalid_key(self, usage_id: Optional[int], config_id: int, error: str = "invalid API key", now: Optional[datetime] = None) -> None:
         now = now or utcnow()
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
             if usage_id is not None:
                 conn.execute(
-                    "UPDATE api_usage_records SET status='invalid_key', error_type='invalid_key', http_status=?, completed_at=? WHERE id=?",
-                    (http_status, _fmt(now), usage_id),
+                    "UPDATE api_usage_records SET status='invalid_key', error_type='invalid_key', http_status=401, completed_at=? WHERE id=?",
+                    (_fmt(now), usage_id),
                 )
             conn.execute(
                 "UPDATE provider_configurations SET health_status='invalid_key', cooldown_until=NULL, last_error=?, last_error_at=?, updated_at=? WHERE id=?",

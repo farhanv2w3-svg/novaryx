@@ -1,20 +1,22 @@
 import { FormEvent, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { ApiError } from '../lib/api';
 import { ErrorBanner } from '../components/ui';
 
 export default function LoginPage() {
-  const { user, login, register } = useAuth();
+  const { user, signedIn, login, register } = useAuth();
   const navigate = useNavigate();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<'login' | 'register'>(params.get('mode') === 'register' ? 'register' : 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (user) return <Navigate to="/" replace />;
+  // Guests stay on this page; only a real signed-in account is sent to the agent.
+  if (signedIn || (user && user.role !== 'guest')) return <Navigate to="/" replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -41,7 +43,10 @@ export default function LoginPage() {
             <p>Multi-Agent AI Blueprint Architect</p>
           </div>
         </div>
-        <p className="auth-desc">Turn a rough idea into a researched, validated implementation blueprint and task sheet.</p>
+        <p className="auth-desc">Sign in or create an account to keep your blueprints. Any guest work you already made moves into the account automatically.</p>
+        <Link to="/" className="btn btn-ghost btn-block">
+          ← Back to the agent
+        </Link>
         <div className="tabs tabs-inline">
           <button type="button" className={mode === 'login' ? 'tab active' : 'tab'} onClick={() => setMode('login')}>
             Sign in

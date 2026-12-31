@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
+import { STEP_LABELS } from '../lib/progress';
 import { ErrorBanner, PageHeader } from '../components/ui';
 
 const TYPES = [
@@ -19,13 +20,11 @@ export default function NewProjectPage() {
   const [title, setTitle] = useState('');
   const [existingUrl, setExistingUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [errorDetails, setErrorDetails] = useState<any>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    setErrorDetails(null);
     if (prompt.trim().length < 5) {
       setError('Describe your idea in at least a few words.');
       return;
@@ -38,12 +37,7 @@ export default function NewProjectPage() {
       const project = await api('/projects', { body });
       navigate(`/projects/${project.id}/conversation`);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-        setErrorDetails(err.details || null);
-      } else {
-        setError('Could not create the project.');
-      }
+      setError(err instanceof ApiError ? err.message : 'Could not create the project.');
     } finally {
       setBusy(false);
     }
@@ -54,7 +48,7 @@ export default function NewProjectPage() {
       <PageHeader title="New Project" subtitle="Describe what you want to build. The central AI orchestrator asks a few focused questions when needed, then hands a structured brief to the specialist agents." />
       <form className="card form-card" onSubmit={submit}>
         <div className="card-body">
-          <ErrorBanner message={error} details={errorDetails} />
+          <ErrorBanner message={error} />
           <div className="field">
             <span>What are you starting from?</span>
             <div className="type-grid">
@@ -91,9 +85,14 @@ export default function NewProjectPage() {
           </div>
           <div className="form-actions">
             <button className="btn btn-primary" type="submit" disabled={busy}>
-              {busy ? 'Talking to the orchestrator…' : 'Start conversation'}
+              {busy ? 'Starting…' : 'Start conversation'}
             </button>
           </div>
+          {busy && (
+            <div className="work-status" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden /> {STEP_LABELS.brief}
+            </div>
+          )}
         </div>
       </form>
       <p className="muted small">NOVARYX produces blueprints, architecture documents and task sheets. It does not generate application code or deploy software.</p>

@@ -87,7 +87,11 @@ class Settings:
     auth_rate_limit_per_min: int = field(default_factory=lambda: _int("AUTH_RATE_LIMIT_PER_MIN", 20))
     max_revisions: int = field(default_factory=lambda: _int("MAX_REVISIONS", 3))
     max_followup_rounds: int = field(default_factory=lambda: _int("MAX_FOLLOWUP_ROUNDS", 2))
-    llm_timeout_seconds: int = field(default_factory=lambda: _int("LLM_TIMEOUT_SECONDS", 60))
+    llm_timeout_seconds: int = field(default_factory=lambda: _int("LLM_TIMEOUT_SECONDS", 120))
+    # First AI call after server start (or after a long idle gap) gets a longer timeout,
+    # because the free Render instance may still be waking up.
+    llm_cold_start_timeout_seconds: int = field(default_factory=lambda: _int("LLM_COLD_START_TIMEOUT_SECONDS", 150))
+    llm_cold_start_idle_seconds: int = field(default_factory=lambda: _int("LLM_COLD_START_IDLE_SECONDS", 600))
     research_timeout_seconds: int = field(default_factory=lambda: _int("RESEARCH_TIMEOUT_SECONDS", 25))
     max_research_queries: int = field(default_factory=lambda: _int("MAX_RESEARCH_QUERIES", 4))
     max_research_extractions: int = field(default_factory=lambda: _int("MAX_RESEARCH_EXTRACTIONS", 3))

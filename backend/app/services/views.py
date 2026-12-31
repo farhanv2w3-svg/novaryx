@@ -50,6 +50,7 @@ def _tasks(db: Session, project_id: int):
 
 def project_summary(db: Session, project: Project) -> dict[str, Any]:
     progress = compute_progress(_tasks(db, project.id))
+    has_blueprint = db.scalar(select(BlueprintVersion.id).where(BlueprintVersion.project_id == project.id).limit(1)) is not None
     return {
         "id": project.id,
         "title": project.title,
@@ -62,6 +63,7 @@ def project_summary(db: Session, project: Project) -> dict[str, Any]:
         "created_at": iso(project.created_at),
         "updated_at": iso(project.updated_at),
         "progress": progress,
+        "has_blueprint": has_blueprint,
     }
 
 

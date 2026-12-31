@@ -78,10 +78,9 @@ async def create_project(payload: ProjectCreateRequest, user: User = Depends(get
         db.delete(project)
         db.commit()
         raise AppError(
-            "The AI orchestrator is not available right now. " + redact_text(str(exc), 400),
+            "The AI orchestrator is not available right now. " + redact_text(str(exc), 900),
             status_code=503,
             code="orchestrator_unavailable",
-            details={"reasons": getattr(exc, "reasons", []), "attempts": getattr(exc, "attempts", [])},
         ) from exc
 
     project = db.get(Project, project.id)
@@ -184,10 +183,9 @@ async def submit_answers(project_id: int, payload: ProjectAnswersRequest, user: 
         )
     except LLMError as exc:
         raise AppError(
-            "The AI orchestrator is not available right now. " + redact_text(str(exc), 400),
+            "The AI orchestrator is not available right now. " + redact_text(str(exc), 900),
             status_code=503,
             code="orchestrator_unavailable",
-            details={"reasons": getattr(exc, "reasons", []), "attempts": getattr(exc, "attempts", [])},
         ) from exc
 
     project = db.get(Project, project.id)

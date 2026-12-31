@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
+import ServerWake from './components/ServerWake';
 import { Spinner } from './components/ui';
 import { useAuth } from './lib/auth';
 import LoginPage from './pages/LoginPage';
@@ -14,11 +15,13 @@ import RoadmapPage from './pages/RoadmapPage';
 import TasksPage from './pages/TasksPage';
 import ValidationPage from './pages/ValidationPage';
 import HistoryPage from './pages/HistoryPage';
+import BlueprintHistoryPage from './pages/BlueprintHistoryPage';
 import ApiControlPage from './pages/ApiControlPage';
 import SettingsPage from './pages/SettingsPage';
 
-function RequireAuth({ children }: { children: JSX.Element }) {
-  const { user, loading } = useAuth();
+// No login wall: the app starts a guest session and opens the agent directly.
+function OpenApp({ children }: { children: JSX.Element }) {
+  const { loading } = useAuth();
   if (loading) {
     return (
       <div className="splash">
@@ -26,7 +29,6 @@ function RequireAuth({ children }: { children: JSX.Element }) {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
   return children;
 }
 
@@ -47,17 +49,20 @@ function AdminOnly({ children }: { children: JSX.Element }) {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <ServerWake />
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route
         element={
-          <RequireAuth>
+          <OpenApp>
             <Layout />
-          </RequireAuth>
+          </OpenApp>
         }
       >
         <Route index element={<DashboardPage />} />
         <Route path="new" element={<NewProjectPage />} />
+        <Route path="history" element={<BlueprintHistoryPage />} />
         <Route path="projects/:projectId" element={<ProjectLayout />}>
           <Route index element={<Navigate to="conversation" replace />} />
           <Route path="conversation" element={<ConversationPage />} />
@@ -80,6 +85,7 @@ export default function App() {
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
-    </Routes>
+      </Routes>
+    </>
   );
 }

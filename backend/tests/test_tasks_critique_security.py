@@ -327,7 +327,7 @@ def test_auth_flows_and_role_checks(client):
 
 
 def test_security_headers_safe_errors_and_env_key_status(client, monkeypatch):
-    secret = "AIza" + "TEST_SECRET_KEY_VALUE_1234567890"
+    secret = "AIzaTEST_SECRET_KEY_VALUE_1234567890"
     monkeypatch.setenv("GEMINI_API_KEY", secret)
     headers = register(client)
 
@@ -358,15 +358,14 @@ def test_security_headers_safe_errors_and_env_key_status(client, monkeypatch):
 
 
 def test_redaction_removes_provider_key_patterns_and_env_values(monkeypatch):
-    tavily_fake = "tvly-" + "SECRETTAVILYKEY123"
-    monkeypatch.setenv("TAVILY_API_KEY", tavily_fake)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-SECRETTAVILYKEY123")
     samples = [
-        "AIza" + "SyA1234567890abcdefghijklmnopqrstuv",
-        "gsk_" + "abcdefghijklmnopqrstuvwxyz123456",
-        "sk-or-v1-" + "abcdef1234567890abcdef1234567890",
-        tavily_fake,
-        "Authorization: Bearer " + "abcdefghijklmnopqrstuvwxyz",
-        "api_key=" + "supersecretvalue123",
+        "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+        "gsk_abcdefghijklmnopqrstuvwxyz123456",
+        "sk-or-v1-abcdef1234567890abcdef1234567890",
+        "tvly-SECRETTAVILYKEY123",
+        "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
+        "api_key=supersecretvalue123",
     ]
     for sample in samples:
         out = redact_text(sample)

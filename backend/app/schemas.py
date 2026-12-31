@@ -376,6 +376,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class GuestClaimRequest(BaseModel):
+    guest_token: str = Field(min_length=10, max_length=4000)
+
+
 class ProjectCreateRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=20000)
     title: str = Field(default="", max_length=200)
