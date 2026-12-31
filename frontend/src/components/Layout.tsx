@@ -7,6 +7,7 @@ const NAV = [
   { to: '/new', label: 'New Project', end: false, icon: '＋' },
   { to: '/history', label: 'History', end: false, icon: '◷' },
   { to: '/api-control', label: 'API Control Centre', end: false, icon: '⚙', adminOnly: true },
+  { to: '/api-integrations', label: 'API Integrations', end: false, icon: '⚿' },
   { to: '/settings', label: 'Settings', end: false, icon: '☰' },
 ];
 

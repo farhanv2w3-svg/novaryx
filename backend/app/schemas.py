@@ -380,6 +380,18 @@ class GuestClaimRequest(BaseModel):
     guest_token: str = Field(min_length=10, max_length=4000)
 
 
+class CredentialSaveRequest(BaseModel):
+    api_key: Optional[str] = Field(default=None, max_length=4000)
+    account_id: Optional[str] = Field(default=None, max_length=200)
+    model: Optional[str] = Field(default=None, max_length=160)
+
+
+class CredentialTestRequest(BaseModel):
+    api_key: Optional[str] = Field(default=None, max_length=4000)
+    account_id: Optional[str] = Field(default=None, max_length=200)
+    model: Optional[str] = Field(default=None, max_length=160)
+
+
 class ProjectCreateRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=20000)
     title: str = Field(default="", max_length=200)

@@ -201,15 +201,23 @@ async def litellm_complete(
     max_tokens: int = 4096,
     json_mode: bool = True,
     timeout: float = 60.0,
+    credential: dict[str, str] | None = None,
 ) -> ProviderResponse:
-    """Call a provider via LiteLLM. Raises classified LLM errors."""
+    """Call a provider via LiteLLM. Raises classified LLM errors.
+
+    ``credential`` carries a signed-in user's own personal API key (and Cloudflare
+    Account ID). When it is given, the platform environment keys are not used for
+    that call. When it is None, the platform environment keys work exactly as before.
+    """
     if provider == "mock":
         raise RuntimeError("mock provider must be handled by the router")
     if provider not in LITELLM_PREFIX:
         raise ModelUnavailableError(f"Unsupported provider '{provider}'")
-    missing = missing_env(provider)
-    if missing:
-        raise MissingKeyError(f"Missing environment variables for {provider}: {', '.join(missing)}")
+    if credential is None:
+        missing = missing_env(provider)
+        if missing:
+            raise MissingKeyError(f"Missing environment variables for {provider}: {', '.join(missing)}")
+    personal_key = (credential or {}).get("api_key", "").strip()
 
     try:
         import litellm  # lazy import keeps mock mode and tests fast
@@ -232,18 +240,21 @@ async def litellm_complete(
         kwargs["response_format"] = {"type": "json_object"}
 
     if provider == "gemini":
-        kwargs["api_key"] = os.environ["GEMINI_API_KEY"]
+        kwargs["api_key"] = personal_key or os.environ["GEMINI_API_KEY"]
     elif provider == "groq":
-        kwargs["api_key"] = os.environ["GROQ_API_KEY"]
+        kwargs["api_key"] = personal_key or os.environ["GROQ_API_KEY"]
     elif provider == "openrouter":
-        kwargs["api_key"] = os.environ["OPENROUTER_API_KEY"]
+        kwargs["api_key"] = personal_key or os.environ["OPENROUTER_API_KEY"]
     elif provider == "cohere":
-        kwargs["api_key"] = os.environ["COHERE_API_KEY"]
+        kwargs["api_key"] = personal_key or os.environ["COHERE_API_KEY"]
     elif provider == "nvidia_nim":
-        kwargs["api_key"] = os.environ["NVIDIA_NIM_API_KEY"]
+        kwargs["api_key"] = personal_key or os.environ["NVIDIA_NIM_API_KEY"]
     elif provider == "cloudflare":
-        account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-        kwargs["api_key"] = os.environ["CLOUDFLARE_API_TOKEN"]
+        account_id = ((credential or {}).get("account_id", "").strip() if credential is not None else "") or os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+        api_token = personal_key or os.environ.get("CLOUDFLARE_API_TOKEN", "")
+        if credential is not None and (not personal_key or not account_id):
+            raise MissingKeyError("Missing personal Cloudflare API token or Account ID")
+        kwargs["api_key"] = api_token
         kwargs["api_base"] = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/"
 
     try:

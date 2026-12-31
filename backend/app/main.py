@@ -15,7 +15,7 @@ from .config import PROJECT_ROOT, get_settings
 from .db import run_migrations
 from .errors import AppError
 from .middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware, UserRateLimitMiddleware
-from .routers import auth, control, projects, settings as settings_router, workspace
+from .routers import auth, control, credentials, projects, settings as settings_router, workspace
 from .security import redact_text
 from .seed import seed_providers
 
@@ -122,6 +122,7 @@ app.include_router(projects.router)
 app.include_router(workspace.router)
 app.include_router(control.router)
 app.include_router(settings_router.router)
+app.include_router(credentials.router)
 
 
 # ------------------------------------------------------------------ static SPA

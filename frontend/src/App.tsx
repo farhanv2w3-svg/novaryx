@@ -17,6 +17,7 @@ import ValidationPage from './pages/ValidationPage';
 import HistoryPage from './pages/HistoryPage';
 import BlueprintHistoryPage from './pages/BlueprintHistoryPage';
 import ApiControlPage from './pages/ApiControlPage';
+import ApiIntegrationsPage from './pages/ApiIntegrationsPage';
 import SettingsPage from './pages/SettingsPage';
 
 // No login wall: the app starts a guest session and opens the agent directly.
@@ -82,6 +83,7 @@ export default function App() {
             </AdminOnly>
           }
         />
+        <Route path="api-integrations" element={<ApiIntegrationsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

@@ -301,3 +301,35 @@ class ExecutionEvent(Base):
     message = Column(Text, nullable=False, default="")
     data_json = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class UserCredential(Base):
+    """Per-user provider credential. The API key is stored only as an encrypted token."""
+    __tablename__ = "user_credentials"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(40), nullable=False)
+    encrypted_key = Column(Text, nullable=False)
+    key_mask = Column(String(32), nullable=False, default="")
+    account_id = Column(String(200), nullable=True)
+    model = Column(String(160), nullable=True)
+    status = Column(String(20), nullable=False, default="connected")  # connected | failed
+    last_error = Column(Text, nullable=True)
+    last_tested_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    __table_args__ = (UniqueConstraint("user_id", "provider", name="uq_user_credential_provider"),)
+
+
+class ProviderUsageEvent(Base):
+    """One real provider request made for a signed-in user (personal or platform key)."""
+    __tablename__ = "provider_usage_events"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(40), nullable=False)
+    model = Column(String(160), nullable=False, default="")
+    key_source = Column(String(20), nullable=False, default="platform")  # personal | platform
+    status = Column(String(20), nullable=False, default="success")  # success | failed
+    input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)

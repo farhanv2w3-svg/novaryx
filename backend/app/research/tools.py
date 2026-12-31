@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import inspect
 import os
 import re
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ import httpx
 
 from ..config import get_settings
 from ..security import UnsafeURLError, normalize_url, redact_text, validate_public_url
+from ..services.credentials import load_personal_credentials, record_usage
 
 # ------------------------------------------------------------------ untrusted content defence
 
@@ -104,14 +106,35 @@ class ResearchUnavailableError(Exception):
 
 
 class ResearchTools:
-    def __init__(self, *, timeout: Optional[float] = None):
+    def __init__(self, *, timeout: Optional[float] = None, user_id: Optional[int] = None):
         self.settings = get_settings()
         self.timeout = timeout or float(self.settings.research_timeout_seconds)
+        self.user_id = user_id
+        self._personal: dict[str, dict[str, str]] = {}
+        if user_id:
+            self._personal, _note = load_personal_credentials(user_id)
+
+    def _cred_key(self, provider: str, env_name: str) -> tuple[str, str]:
+        """Personal key for this signed-in user first, otherwise the platform key."""
+        cred = self._personal.get(provider)
+        if cred and cred.get("api_key"):
+            return cred["api_key"], "personal"
+        return os.environ.get(env_name, "").strip(), "platform"
+
+    def _record(self, provider: str, key_source: str, status: str, model: str = "") -> None:
+        if self.user_id:
+            record_usage(self.user_id, provider, model, key_source, status)
 
     # -------------------------------------------------------------- properties
     @property
     def real_search_available(self) -> bool:
-        return bool(os.environ.get("TAVILY_API_KEY", "").strip() or os.environ.get("EXA_API_KEY", "").strip())
+        if os.environ.get("TAVILY_API_KEY", "").strip() or os.environ.get("EXA_API_KEY", "").strip():
+            return True
+        for provider in ("tavily", "exa"):
+            cred = self._personal.get(provider)
+            if cred and cred.get("api_key"):
+                return True
+        return False
 
     @property
     def use_mock(self) -> bool:
@@ -127,17 +150,35 @@ class ResearchTools:
             return self._mock_search(query, max_results)
         today = date.today().isoformat()
         errors: list[str] = []
-        tavily_key = os.environ.get("TAVILY_API_KEY", "").strip()
+        def _has_key_param(fn) -> bool:
+            try:
+                return "key" in inspect.signature(fn).parameters
+            except Exception:
+                return False
+
+        tavily_key, tavily_source = self._cred_key("tavily", "TAVILY_API_KEY")
         if tavily_key:
             try:
-                return await self._tavily_search(query, max_results, today)
+                if _has_key_param(self._tavily_search):
+                    results = await self._tavily_search(query, max_results, today, key=tavily_key)
+                else:
+                    results = await self._tavily_search(query, max_results, today)
+                self._record("tavily", tavily_source, "success", "search")
+                return results
             except Exception as exc:
+                self._record("tavily", tavily_source, "failed", "search")
                 errors.append(f"tavily: {redact_text(str(exc), 200)}")
-        exa_key = os.environ.get("EXA_API_KEY", "").strip()
+        exa_key, exa_source = self._cred_key("exa", "EXA_API_KEY")
         if exa_key:
             try:
-                return await self._exa_search(query, max_results, today)
+                if _has_key_param(self._exa_search):
+                    results = await self._exa_search(query, max_results, today, key=exa_key)
+                else:
+                    results = await self._exa_search(query, max_results, today)
+                self._record("exa", exa_source, "success", "search")
+                return results
             except Exception as exc:
+                self._record("exa", exa_source, "failed", "search")
                 errors.append(f"exa: {redact_text(str(exc), 200)}")
         if self.settings.mock_research_when_no_key:
             return self._mock_search(query, max_results)
@@ -164,8 +205,8 @@ class ResearchTools:
             )
         return results
 
-    async def _tavily_search(self, query: str, max_results: int, today: str) -> list[SearchResult]:
-        key = os.environ["TAVILY_API_KEY"]
+    async def _tavily_search(self, query: str, max_results: int, today: str, key: Optional[str] = None) -> list[SearchResult]:
+        key = key or os.environ["TAVILY_API_KEY"]
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(
                 "https://api.tavily.com/search",
@@ -193,8 +234,8 @@ class ResearchTools:
             )
         return out
 
-    async def _exa_search(self, query: str, max_results: int, today: str) -> list[SearchResult]:
-        key = os.environ["EXA_API_KEY"]
+    async def _exa_search(self, query: str, max_results: int, today: str, key: Optional[str] = None) -> list[SearchResult]:
+        key = key or os.environ["EXA_API_KEY"]
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(
                 "https://api.exa.ai/search",
@@ -228,30 +269,33 @@ class ResearchTools:
         validate_public_url(url)  # raises UnsafeURLError for non-public targets
         if self.use_mock:
             return None
-        tavily_key = os.environ.get("TAVILY_API_KEY", "").strip()
+        tavily_key, tavily_source = self._cred_key("tavily", "TAVILY_API_KEY")
         if tavily_key:
             try:
                 text = await self._tavily_extract(url, tavily_key)
+                self._record("tavily", tavily_source, "success" if text else "failed", "extract")
                 if text:
                     return sanitize_untrusted_text(text, 3000)[0]
             except Exception:
-                pass
-        jina_key = os.environ.get("JINA_API_KEY", "").strip()
+                self._record("tavily", tavily_source, "failed", "extract")
+        jina_key, jina_source = self._cred_key("jina", "JINA_API_KEY")
         if jina_key or not tavily_key:
             try:
                 text = await self._jina_read(url, jina_key)
+                self._record("jina", jina_source, "success" if text else "failed", "extract")
                 if text:
                     return sanitize_untrusted_text(text, 3000)[0]
             except Exception:
-                pass
-        firecrawl_key = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+                self._record("jina", jina_source, "failed", "extract")
+        firecrawl_key, firecrawl_source = self._cred_key("firecrawl", "FIRECRAWL_API_KEY")
         if firecrawl_key:
             try:
                 text = await self._firecrawl_scrape(url, firecrawl_key)
+                self._record("firecrawl", firecrawl_source, "success" if text else "failed", "extract")
                 if text:
                     return sanitize_untrusted_text(text, 3000)[0]
             except Exception:
-                pass
+                self._record("firecrawl", firecrawl_source, "failed", "extract")
         return None
 
     async def _tavily_extract(self, url: str, key: str) -> Optional[str]:

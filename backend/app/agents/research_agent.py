@@ -20,6 +20,7 @@ from ..research.tools import (
 )
 from ..schemas import Brief, ClarificationRequest, Finding, ResearchOutput, ResearchPlan
 from ..security import UnsafeURLError, normalize_url
+from ..services.credentials import user_for_project
 from .prompts import RESEARCH_PLAN_SYSTEM, RESEARCH_SYNTH_SYSTEM
 
 
@@ -59,7 +60,7 @@ async def run_research(
     tools: Optional[ResearchTools] = None,
 ) -> ResearchOutcome:
     settings = get_settings()
-    tools = tools or ResearchTools()
+    tools = tools or ResearchTools(user_id=user_for_project(project_id) if project_id is not None else None)
     brief_dict = brief.model_dump()
     provider = None
     model = None

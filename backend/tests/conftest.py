@@ -28,6 +28,8 @@ SECRET_ENV_NAMES = [
 # Make sure developer credentials never leak into tests.
 for _name in SECRET_ENV_NAMES:
     os.environ.pop(_name, None)
+TEST_CREDENTIAL_KEY = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
+os.environ["CREDENTIAL_ENCRYPTION_KEY"] = TEST_CREDENTIAL_KEY
 os.environ["SECRET_KEY"] = "test-secret-key-for-tests"
 os.environ["LLM_MOCK_MODE"] = "true"
 os.environ["FREE_ONLY_MODE"] = "true"
@@ -52,6 +54,7 @@ def configure_env(monkeypatch, tmp_path, **extra: str) -> Path:
     monkeypatch.setenv("FREE_ONLY_MODE", "true")
     monkeypatch.setenv("MOCK_RESEARCH_WHEN_NO_KEY", "true")
     monkeypatch.setenv("SECRET_KEY", "test-secret-key-for-tests")
+    monkeypatch.setenv("CREDENTIAL_ENCRYPTION_KEY", TEST_CREDENTIAL_KEY)
     monkeypatch.setenv("USER_RATE_LIMIT_PER_MIN", "10000")
     monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "10000")
     for name in SECRET_ENV_NAMES:

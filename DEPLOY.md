@@ -59,13 +59,14 @@ The script only deletes users whose email ends with `@novaryx.test` and their pr
 ## After a backend change
 
 - Render redeploys the backend from the owner's repo. No frontend rebuild is needed when only the backend changes.
-- Keep these Render environment variables: `LLM_MOCK_MODE=false` (live calls), `FREE_ONLY_MODE=true`, `SECRET_KEY`, `CORS_ORIGINS` (see above), and the existing provider keys. Never commit `.env`.
+- Keep these Render environment variables: `LLM_MOCK_MODE=false` (live calls), `FREE_ONLY_MODE=true`, `SECRET_KEY`, `CREDENTIAL_ENCRYPTION_KEY` (for personal API Integrations; generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`), `CORS_ORIGINS` (see above), and the existing provider keys. Never commit `.env`.
 - After a backend deploy, open `/api/health` once to wake it, then test login and one project.
 
 ## Notes
 
 - The database on Render is a local SQLite file. Data is lost when Render recreates the instance unless a persistent disk is added.
 - Admin accounts: the first registered user becomes admin. To give another email admin access, set `ADMIN_EMAILS` on Render and register with that email (or log in with an existing admin account).
+
 
 ## No-account access and live progress
 

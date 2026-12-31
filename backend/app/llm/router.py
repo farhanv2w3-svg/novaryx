@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from ..config import get_settings
 from ..rate_limit.manager import GROUPS, RateLimitManager, ReservationRejected, get_rate_limit_manager
 from ..security import redact_text
+from ..services.credentials import load_personal_credentials, record_usage, user_for_project
 from .errors import (
     InvalidKeyError,
     LLMError,
@@ -154,10 +155,20 @@ class LLMRouter:
                 except Exception:
                     pass
 
+        # Signed-in owners can have their own personal API keys. Anonymous and guest
+        # requests never have personal credentials and always use the platform config.
+        owner_user_id = user_for_project(project_id) if project_id is not None else None
+        personal: dict[str, dict[str, str]] = {}
+        personal_note: Optional[str] = None
+        if owner_user_id is not None:
+            personal, personal_note = load_personal_credentials(owner_user_id)
+
         all_candidates = self.limiter.candidate_configs(group, free_only=False)
         candidates = []
         excluded: set[int] = set()
         chain_notes: list[str] = []
+        if personal_note:
+            chain_notes.append(personal_note)
         for cand in all_candidates:
             if mock_mode and cand["provider"] != "mock":
                 # Mock mode never calls real providers, even when API keys are configured.
@@ -170,7 +181,7 @@ class LLMRouter:
                 excluded.add(cand["id"])
                 chain_notes.append(f"{cand['provider']}/{cand['model']}: paid_blocked_free_only")
                 continue
-            if cand["provider"] != "mock":
+            if cand["provider"] != "mock" and cand["provider"] not in personal:
                 miss = missing_env(cand["provider"])
                 if miss:
                     excluded.add(cand["id"])
@@ -214,6 +225,10 @@ class LLMRouter:
             cid = reservation.config_id
             provider = reservation.provider
             model = reservation.model
+            personal_cred = personal.get(provider) if provider != "mock" else None
+            key_source = "personal" if personal_cred is not None else "platform"
+            if personal_cred and personal_cred.get("model"):
+                model = personal_cred["model"]
             if provider == "mock" and not mock_mode:
                 self.limiter.reconcile(reservation.usage_id, "rejected", error_type="mock_disabled")
                 excluded.add(cid)
@@ -241,20 +256,33 @@ class LLMRouter:
                         in_tok = sum(len(str(m.get("content", ""))) for m in current_messages) // 4 + 16
                         out_tok = max(1, len(content) // 4)
                     else:
-                        resp = await self._call_provider(
-                            provider=provider,
-                            model=model,
-                            messages=current_messages,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            json_mode=(task == "json"),
-                            timeout=self._call_timeout(settings),
-                        )
+                        call_kwargs: dict[str, Any] = {
+                            "provider": provider,
+                            "model": model,
+                            "messages": current_messages,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "json_mode": (task == "json"),
+                            "timeout": self._call_timeout(settings),
+                        }
+                        if personal_cred is not None:
+                            call_kwargs["credential"] = {
+                                "api_key": personal_cred.get("api_key", ""),
+                                "account_id": personal_cred.get("account_id", ""),
+                            }
+                        try:
+                            resp = await self._call_provider(**call_kwargs)
+                        except Exception:
+                            if provider != "mock":
+                                record_usage(owner_user_id, provider, model, key_source, "failed")
+                            raise
                         content = resp.content
                         in_tok = resp.input_tokens or (sum(len(str(m.get("content", ""))) for m in current_messages) // 4 + 16)
                         out_tok = resp.output_tokens or max(1, len(content) // 4)
                     total_in += in_tok
                     total_out += out_tok
+                    if provider != "mock":
+                        record_usage(owner_user_id, provider, model, key_source, "success", in_tok, out_tok)
                     latency_ms = int((time.monotonic() - started) * 1000)
 
                     parsed: Any = content
