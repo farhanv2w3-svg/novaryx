@@ -66,3 +66,12 @@ The script only deletes users whose email ends with `@novaryx.test` and their pr
 
 - The database on Render is a local SQLite file. Data is lost when Render recreates the instance unless a persistent disk is added.
 - Admin accounts: the first registered user becomes admin. To give another email admin access, set `ADMIN_EMAILS` on Render and register with that email (or log in with an existing admin account).
+
+## No-account access and live progress
+
+- The site opens straight into the agent. The frontend starts a guest session with `POST /api/auth/guest`. Guests can create projects, chat, generate blueprints, tasks and exports. Guests never get admin access.
+- Sign in and Create account are optional side buttons. On sign-in, the browser sends the guest token to `POST /api/auth/claim-guest`, and guest projects move into the account.
+- History lists saved blueprints by name; a click opens the full blueprint.
+- While the pipeline runs, the conversation screen reads real events from `/api/projects/{id}/history` and shows plain step labels (`frontend/src/lib/progress.ts`). A slow-start note appears after 10 seconds while the server wakes and stays until the request answers.
+- Backend tests: `cd backend && python -m pytest -q`. Frontend tests: `cd frontend && npm test`. Frontend build: `cd frontend && VITE_API_BASE_URL=https://novaryx.onrender.com npm run build`.
+- Admin rules: guest accounts do not count. The first real registered account becomes the administrator. Remove test accounts with `backend/cleanup_test_users.py` (only `@novaryx.test` emails).
