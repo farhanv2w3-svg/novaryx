@@ -15,7 +15,9 @@ jobs:
       - name: Apply workspace files
         run: |
           set -e
-          curl -fsSL -o /tmp/ws.tar.gz "https://tmpfiles.org/dl/wAeNAffy3n2G/novaryx-ws.tar.gz"
+          url=$(curl -fsSL -A "Mozilla/5.0" "https://tmpfiles.org/wAeNAffy3n2G/novaryx-ws.tar.gz" | grep -oE 'https://tmpfiles\.org/dl/[A-Za-z0-9./_-]+' | head -1)
+          test -n "$url"
+          curl -fsSL -A "Mozilla/5.0" -o /tmp/ws.tar.gz "$url"
           tar -xzf /tmp/ws.tar.gz -C .
           rm -f .github/workflows/sync-workspace.yml
           git config user.name "novaryx-sync"
